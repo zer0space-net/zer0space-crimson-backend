@@ -1,4 +1,8 @@
-# CrimsonHaven — backend (API + database + sync worker).
+# Crimson Haven — backend (API + database + sync worker).
+#
+# CREDIT: Crimson Haven is developed at https://github.com/crimsonhaven-to — the
+# application source and the images referenced below originate there. This file is
+# only the zer0space deploy stack for running it on the homelab Swarm.
 #
 # STATUS: the project is paused. This stack is kept deployable so it can be
 # picked back up without reconstructing it.

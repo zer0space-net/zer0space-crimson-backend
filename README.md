@@ -1,6 +1,11 @@
 # zer0space-crimson-backend
 
-CrimsonHaven backend — API, database and sync worker.
+Crimson Haven backend — API, database and sync worker.
+
+> **Credit where it is due.** Crimson Haven is developed at
+> **[crimsonhaven-to](https://github.com/crimsonhaven-to)** — the backend
+> application source and the container images originate there, not here. This repo
+> holds the zer0space deploy stack for running it on the homelab Swarm.
 
 > **Project paused.** The deploy stack is kept here so it can be picked back up
 > without reconstructing it. Application source is not in this repo yet.
@@ -80,7 +85,29 @@ deploy stack.
 There is **no CI workflow yet, deliberately** — there is no source here to build, so
 a workflow would fail on every push. Add it in the same commit as the source.
 
-## Related
+## Credits
 
-- [`zer0space-crimson-client`](https://github.com/zer0space-net/zer0space-crimson-client) — the frontend
-- [`zer0space-crimson-sources`](https://github.com/zer0space-net/zer0space-crimson-sources) — sources
+**Crimson Haven** is developed at
+**[github.com/crimsonhaven-to](https://github.com/crimsonhaven-to)**. All application
+source and the container images referenced by this stack come from there. Everything
+in this repository is deployment configuration for running it on the zer0space
+homelab — none of the application itself.
+
+The upstream project is split across several components:
+
+| Upstream | Role |
+|---|---|
+| `crimson-backend` | API, database, sync worker — deployed by this stack |
+| `crimson-client` | Web frontend; resolves stream URLs client-side |
+| `crimson-sources` | Scraping and resolving logic used by the client |
+| `crimson-proxy` | Signed HLS-aware CORS relay, keeps segment bandwidth off the backend |
+| `crimson-extension` | Optional companion extension that bypasses the proxy entirely |
+
+The `PROXY_SECRET` and `PROXY_URLS` variables above are the backend's half of the
+signing arrangement with `crimson-proxy`: the backend mints short signed links and
+the segment bytes never pass through it.
+
+## Related in this org
+
+- [`zer0space-crimson-client`](https://github.com/zer0space-net/zer0space-crimson-client) — frontend deploy stack
+- [`zer0space-crimson-sources`](https://github.com/zer0space-net/zer0space-crimson-sources) — sources component
