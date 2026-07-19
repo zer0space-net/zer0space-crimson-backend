@@ -1,0 +1,137 @@
+# CrimsonHaven — backend (API + database + sync worker).
+#
+# STATUS: the project is paused. This stack is kept deployable so it can be
+# picked back up without reconstructing it.
+#
+# This repo is meant to hold the backend application source alongside this deploy
+# stack — the same layout as zer0space-dashboard (source + Dockerfile + compose +
+# CI in one repo). The source currently still lives in the external
+# crimsonhaven-to/* repos, which is also where the images below are built.
+#
+# ── Three things to resolve before redeploying ───────────────────────────────
+#
+# 1. STORAGE RULE VIOLATION. The postgres volume below is a node-local bind
+#    mount (/opt/zer0space/crimson/pgdata), which is why every service here is
+#    pinned to a single node. That predates the stateless rebuild and breaks the
+#    project rule that persistent data belongs on central storage.
+#    The correct fix is NOT to move it to /mnt/storage — a database data
+#    directory must never sit on NFS. It should move to zs-state-01 alongside
+#    the other PostgreSQL instance, and the api should reach it over the network.
+#    Left as-is here because changing it blind would break an existing dataset.
+#
+# 2. CLOUDFLARE ToS §2.8. This is a streaming platform and `api` joins
+#    cloudflared_proxy. Continuous video streaming through the Cloudflare CDN is
+#    prohibited. The API and web UI over the tunnel are fine; actual media
+#    delivery must go over Tailscale instead. Verify what this backend proxies
+#    before exposing a public hostname.
+#
+# 3. IMAGE LOCATION. The images are still published under the old personal
+#    namespace by the crimsonhaven-to CI. Once the source lands in this repo and
+#    a workflow here builds it, both references below become
+#    ghcr.io/zer0space-net/zer0space-crimson-backend — change them together.
+#
+# No CI workflow yet, deliberately: there is no source in this repo to build, so
+# a workflow would fail on every push. Add it in the same commit as the source.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      - POSTGRES_DB=crimson
+      - POSTGRES_USER=${POSTGRES_USER:-crimson}
+      # Set in Portainer as a stack environment variable. Never commit a value.
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      # Node-local bind mount — see note 1 in the header.
+      - /opt/zer0space/crimson/pgdata:/var/lib/postgresql/data
+    networks:
+      - crimson_net
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          # Pinned because the data lives on this node's local disk.
+          - node.hostname == zs-worker-01
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+        reservations:
+          cpus: '0.05'
+          memory: 64M
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crimson} -d crimson"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  api:
+    image: ghcr.io/sige0/crimson-backend:latest
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-crimson}:${POSTGRES_PASSWORD}@postgres:5432/crimson
+      - TMDB_API_KEY=${TMDB_API_KEY}
+      - PROXY_SECRET=${PROXY_SECRET}
+      - PROXY_URLS=${PROXY_URLS:-}
+      - CORS_ORIGINS=https://crimson.zer0space.com
+      - REQUIRE_LOGIN=${REQUIRE_LOGIN:-true}
+      - SIGNUP_INVITE_CODE=${SIGNUP_INVITE_CODE:-}
+      # This replica serves requests only — the periodic jobs run in api-sync
+      # below, so scaling the API does not multiply the background work.
+      - RUN_DB_SYNC=false
+      - RUN_CACHE_WORKER=false
+      - JELLYFIN_URL=${JELLYFIN_URL:-}
+      - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
+    networks:
+      - crimson_net
+      - cloudflared_proxy
+    deploy:
+      replicas: 2
+      placement:
+        constraints:
+          # Same node as postgres: the overlay to the late-joining workers is
+          # unreliable (known VXLAN issue), so keeping the API next to its
+          # database avoids depending on it.
+          - node.hostname == zs-worker-01
+      resources:
+        limits:
+          cpus: '1.50'
+          memory: 768M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  api-sync:
+    image: ghcr.io/sige0/crimson-backend:latest
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-crimson}:${POSTGRES_PASSWORD}@postgres:5432/crimson
+      - TMDB_API_KEY=${TMDB_API_KEY}
+      - PROXY_SECRET=${PROXY_SECRET}
+      - CORS_ORIGINS=https://crimson.zer0space.com
+      - REQUIRE_LOGIN=${REQUIRE_LOGIN:-true}
+      # The single replica that DOES run the periodic database sync.
+      - RUN_DB_SYNC=true
+      - RUN_CACHE_WORKER=false
+    networks:
+      # Deliberately not on cloudflared_proxy — this is a worker, not an
+      # endpoint, and must never be publicly reachable.
+      - crimson_net
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.hostname == zs-worker-01
+      resources:
+        limits:
+          cpus: '1.00'
+          # 1024M, not less: the sync worker OOM-ed on startup at a lower limit.
+          memory: 1024M
+        reservations:
+          cpus: '0.10'
+          memory: 256M
+
+networks:
+  crimson_net:
+    driver: overlay
+  cloudflared_proxy:
+    external: true
