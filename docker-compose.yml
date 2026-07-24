@@ -1,41 +1,40 @@
-# Crimson Haven — backend (API + database + sync worker).
+# zer0space ✕ Crimson — backend (API + database + sync worker).
 #
 # CREDIT: Crimson Haven is developed at https://github.com/crimsonhaven-to — the
-# application source and the images referenced below originate there. This file is
-# only the zer0space deploy stack for running it on the homelab Swarm.
+# application source and the images referenced below originate there. This file
+# is only the zer0space deploy stack for running it on the homelab Swarm.
 #
-# STATUS: the project is paused. This stack is kept deployable so it can be
-# picked back up without reconstructing it.
+# ── Access model: gated behind zer0space, no login of its own ─────────────────
+# Crimson is reached only through the zer0space dashboard's /crimson gate, which
+# checks the zer0space session and reverse-proxies the SPA + /crimson/api here.
+# So:
+#   * REQUIRE_LOGIN is OFF — the gate is the authentication; the backend trusts
+#     requests that reach it (they can only arrive via the authenticated proxy).
+#   * `api` is NOT on cloudflared_proxy and has no public hostname. It joins the
+#     shared `crimson_net` overlay so only the dashboard can reach it, by the
+#     alias `zer0space-crimson-api` (the dashboard's CRIMSON_API_URL).
+#   * This also settles the old Cloudflare ToS §2.8 worry about `api` sitting on
+#     the tunnel network: it no longer does. Stream *media* still goes
+#     CDN → crimson-proxy → viewer directly and never through here.
 #
-# This repo is meant to hold the backend application source alongside this deploy
-# stack — the same layout as zer0space-dashboard (source + Dockerfile + compose +
-# CI in one repo). The source currently still lives in the external
-# crimsonhaven-to/* repos, which is also where the images below are built.
+# The shared overlay is external to every stack and created once on a manager,
+# BEFORE first deploy, so the dashboard + both crimson stacks can find each
+# other by alias:
 #
-# ── Three things to resolve before redeploying ───────────────────────────────
+#   docker network create --driver overlay --attachable crimson_net
 #
-# 1. STORAGE RULE VIOLATION. The postgres volume below is a node-local bind
-#    mount (/opt/zer0space/crimson/pgdata), which is why every service here is
-#    pinned to a single node. That predates the stateless rebuild and breaks the
-#    project rule that persistent data belongs on central storage.
-#    The correct fix is NOT to move it to /mnt/storage — a database data
-#    directory must never sit on NFS. It should move to zs-state-01 alongside
-#    the other PostgreSQL instance, and the api should reach it over the network.
-#    Left as-is here because changing it blind would break an existing dataset.
+# ── Still to resolve before redeploying ───────────────────────────────────────
+# 1. STORAGE: the postgres volume is a node-local bind mount
+#    (/opt/zer0space/crimson/pgdata), which is why every service is pinned to one
+#    node. The correct fix is moving the database to zs-state-01 alongside the
+#    other PostgreSQL instance (a DB data dir must never sit on NFS), not onto
+#    /mnt/storage. Left as-is here to avoid breaking an existing dataset.
+# 2. IMAGE LOCATION: the images still publish under the old personal namespace
+#    (ghcr.io/sige0/crimson-backend), built by the external crimsonhaven-to CI.
+#    Once the backend source lands in this repo and a workflow here builds it,
+#    both references become ghcr.io/zer0space-net/zer0space-crimson-backend.
 #
-# 2. CLOUDFLARE ToS §2.8. This is a streaming platform and `api` joins
-#    cloudflared_proxy. Continuous video streaming through the Cloudflare CDN is
-#    prohibited. The API and web UI over the tunnel are fine; actual media
-#    delivery must go over Tailscale instead. Verify what this backend proxies
-#    before exposing a public hostname.
-#
-# 3. IMAGE LOCATION. The images are still published under the old personal
-#    namespace by the crimsonhaven-to CI. Once the source lands in this repo and
-#    a workflow here builds it, both references below become
-#    ghcr.io/zer0space-net/zer0space-crimson-backend — change them together.
-#
-# No CI workflow yet, deliberately: there is no source in this repo to build, so
-# a workflow would fail on every push. Add it in the same commit as the source.
+# No CI workflow yet, deliberately: there is no source in this repo to build.
 
 services:
   postgres:
@@ -49,12 +48,11 @@ services:
       # Node-local bind mount — see note 1 in the header.
       - /opt/zer0space/crimson/pgdata:/var/lib/postgresql/data
     networks:
-      - crimson_net
+      - crimson_internal
     deploy:
       replicas: 1
       placement:
         constraints:
-          # Pinned because the data lives on this node's local disk.
           - node.hostname == zs-worker-01
       resources:
         limits:
@@ -77,25 +75,31 @@ services:
       - TMDB_API_KEY=${TMDB_API_KEY}
       - PROXY_SECRET=${PROXY_SECRET}
       - PROXY_URLS=${PROXY_URLS:-}
-      - CORS_ORIGINS=https://crimson.zer0space.com
-      - REQUIRE_LOGIN=${REQUIRE_LOGIN:-true}
+      # Same-origin via the dashboard proxy, so CORS is not exercised; kept for a
+      # direct-access dev deploy only.
+      - CORS_ORIGINS=${CORS_ORIGINS:-https://zer0space.com}
+      # OFF: the zer0space dashboard /crimson gate is the authentication. The API
+      # is only reachable through that authenticated proxy (see header).
+      - REQUIRE_LOGIN=${REQUIRE_LOGIN:-false}
       - SIGNUP_INVITE_CODE=${SIGNUP_INVITE_CODE:-}
-      # This replica serves requests only — the periodic jobs run in api-sync
-      # below, so scaling the API does not multiply the background work.
+      # Requests only — the periodic jobs run in api-sync so scaling the API does
+      # not multiply the background work.
       - RUN_DB_SYNC=false
       - RUN_CACHE_WORKER=false
       - JELLYFIN_URL=${JELLYFIN_URL:-}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
     networks:
-      - crimson_net
-      - cloudflared_proxy
+      crimson_internal: {}
+      crimson_net:
+        # Stable name the dashboard's CRIMSON_API_URL points at.
+        aliases:
+          - zer0space-crimson-api
     deploy:
       replicas: 2
       placement:
         constraints:
           # Same node as postgres: the overlay to the late-joining workers is
-          # unreliable (known VXLAN issue), so keeping the API next to its
-          # database avoids depending on it.
+          # unreliable (known VXLAN issue), so keep the API next to its database.
           - node.hostname == zs-worker-01
       resources:
         limits:
@@ -111,15 +115,13 @@ services:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-crimson}:${POSTGRES_PASSWORD}@postgres:5432/crimson
       - TMDB_API_KEY=${TMDB_API_KEY}
       - PROXY_SECRET=${PROXY_SECRET}
-      - CORS_ORIGINS=https://crimson.zer0space.com
-      - REQUIRE_LOGIN=${REQUIRE_LOGIN:-true}
+      - REQUIRE_LOGIN=${REQUIRE_LOGIN:-false}
       # The single replica that DOES run the periodic database sync.
       - RUN_DB_SYNC=true
       - RUN_CACHE_WORKER=false
     networks:
-      # Deliberately not on cloudflared_proxy — this is a worker, not an
-      # endpoint, and must never be publicly reachable.
-      - crimson_net
+      # A worker, not an endpoint — internal only, never on the gateway network.
+      - crimson_internal
     deploy:
       replicas: 1
       placement:
@@ -135,7 +137,10 @@ services:
           memory: 256M
 
 networks:
-  crimson_net:
+  # Internal: postgres ↔ api ↔ api-sync. Private to this stack.
+  crimson_internal:
     driver: overlay
-  cloudflared_proxy:
+  # Shared gateway overlay: the dashboard reaches `api` here by its alias. Created
+  # once by hand (see header), external to every stack.
+  crimson_net:
     external: true
