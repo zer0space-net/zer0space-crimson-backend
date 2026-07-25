@@ -26,9 +26,12 @@
 # ── Still to resolve before redeploying ───────────────────────────────────────
 # 1. STORAGE: the postgres volume is a node-local bind mount
 #    (/opt/zer0space/crimson/pgdata), which is why every service is pinned to one
-#    node. The correct fix is moving the database to zs-state-01 alongside the
-#    other PostgreSQL instance (a DB data dir must never sit on NFS), not onto
-#    /mnt/storage. Left as-is here to avoid breaking an existing dataset.
+#    node — CRIMSON_NODE, default zs-node-01 (the dashboard's node, so the gateway
+#    reaches the api without a cross-node overlay hop). The directory must exist on
+#    that node BEFORE deploying, or postgres is rejected ("bind source path does
+#    not exist"):  sudo mkdir -p /opt/zer0space/crimson/pgdata
+#    Longer term the database should move to zs-state-01 alongside the other
+#    PostgreSQL instance (a DB data dir must never sit on NFS).
 # 2. IMAGE LOCATION: the images still publish under the old personal namespace
 #    (ghcr.io/sige0/crimson-backend), built by the external crimsonhaven-to CI.
 #    Once the backend source lands in this repo and a workflow here builds it,
@@ -53,7 +56,7 @@ services:
       replicas: 1
       placement:
         constraints:
-          - node.hostname == zs-worker-01
+          - node.hostname == ${CRIMSON_NODE:-zs-node-01}
       resources:
         limits:
           cpus: '0.50'
@@ -98,9 +101,11 @@ services:
       replicas: 2
       placement:
         constraints:
-          # Same node as postgres: the overlay to the late-joining workers is
-          # unreliable (known VXLAN issue), so keep the API next to its database.
-          - node.hostname == zs-worker-01
+          # Co-located with postgres AND the dashboard (default zs-node-01). The
+          # dashboard reaches this api over crimson_net; the cross-node overlay to
+          # the workers is unreliable (known VXLAN issue) and made responses stall,
+          # so everything sits on one node — no overlay hop in the request path.
+          - node.hostname == ${CRIMSON_NODE:-zs-node-01}
       resources:
         limits:
           cpus: '1.50'
@@ -126,7 +131,7 @@ services:
       replicas: 1
       placement:
         constraints:
-          - node.hostname == zs-worker-01
+          - node.hostname == ${CRIMSON_NODE:-zs-node-01}
       resources:
         limits:
           cpus: '1.00'
