@@ -91,6 +91,9 @@ services:
       - RUN_CACHE_WORKER=false
       - JELLYFIN_URL=${JELLYFIN_URL:-}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
+      # More headroom than the 30s default: on a busy co-located node the initial
+      # metadata sync + a cold postgres can make the first pool fill slow.
+      - DB_CONNECT_TIMEOUT=${DB_CONNECT_TIMEOUT:-60}
     networks:
       crimson_internal: {}
       crimson_net:
@@ -98,7 +101,10 @@ services:
         aliases:
           - zer0space-crimson-api
     deploy:
-      replicas: 2
+      # 1 replica: this is a homelab single origin, and co-locating everything on
+      # one node made 2 api pools + the sync worker starve postgres of connections
+      # at startup. One api is plenty and halves the DB + memory pressure.
+      replicas: 1
       placement:
         constraints:
           # Co-located with postgres AND the dashboard (default zs-node-01). The
@@ -124,6 +130,7 @@ services:
       # The single replica that DOES run the periodic database sync.
       - RUN_DB_SYNC=true
       - RUN_CACHE_WORKER=false
+      - DB_CONNECT_TIMEOUT=${DB_CONNECT_TIMEOUT:-60}
     networks:
       # A worker, not an endpoint — internal only, never on the gateway network.
       - crimson_internal
