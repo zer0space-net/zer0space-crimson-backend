@@ -80,7 +80,10 @@ services:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-crimson}:${POSTGRES_PASSWORD}@postgres:5432/crimson
       - TMDB_API_KEY=${TMDB_API_KEY}
       - PROXY_SECRET=${PROXY_SECRET}
-      - PROXY_URLS=${PROXY_URLS:-}
+      # Comma-separated crimson-proxy base URL(s) (the deployed Cloudflare Worker).
+      # With PROXY_SECRET set, the backend signs proxy links so gated sources
+      # (VOE, ScreenScape, …) deliver CDN → proxy → viewer and actually play.
+      - CRIMSON_PROXY_BASE=${CRIMSON_PROXY_BASE:-}
       # Same-origin via the dashboard proxy, so CORS is not exercised; kept for a
       # direct-access dev deploy only.
       - CORS_ORIGINS=${CORS_ORIGINS:-https://zer0space.com}
