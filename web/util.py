@@ -35,7 +35,15 @@ def _public_base_url(request: Request) -> str:
     if proto and host:
         # X-Forwarded-Proto can be a comma-separated list ("https,http").
         proto = proto.split(",")[0].strip()
-        return f"{proto}://{host}/"
+        # A gateway that mounts us under a sub-path (zer0space's dashboard proxies
+        # us at /crimson/api) sends X-Forwarded-Prefix so the absolute proxy/stream
+        # URLs we emit include it — otherwise a link like ``/voe_proxy`` would
+        # resolve to ``https://host/voe_proxy``, which the gateway doesn't route.
+        prefix = (request.headers.get("x-forwarded-prefix") or "").strip().strip("/")
+        base = f"{proto}://{host}"
+        if prefix:
+            base = f"{base}/{prefix}"
+        return f"{base}/"
     return str(request.base_url)
 
 
