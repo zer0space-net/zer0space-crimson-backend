@@ -1,0 +1,22 @@
+# local development stuff
+*pycache*
+/.claude
+
+# test/lint tooling caches + the throwaway local test venv (CI uses its own)
+.venv-test/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# secrets
+.env
+
+# temporary until DB generation is done
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# db migration
+*.sql

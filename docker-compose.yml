@@ -32,12 +32,15 @@
 #    not exist"):  sudo mkdir -p /opt/zer0space/crimson/pgdata
 #    Longer term the database should move to zs-state-01 alongside the other
 #    PostgreSQL instance (a DB data dir must never sit on NFS).
-# 2. IMAGE LOCATION: the images still publish under the old personal namespace
-#    (ghcr.io/sige0/crimson-backend), built by the external crimsonhaven-to CI.
-#    Once the backend source lands in this repo and a workflow here builds it,
-#    both references become ghcr.io/zer0space-net/zer0space-crimson-backend.
+# 2. PRIVATE SOURCE OVERLAY (optional): the backend ships NO third-party
+#    resolvers/scrapers by design. The Dockerfile can inject them at build time
+#    from a private repo (zer0space-crimson-secret-backend-sources) when the CI
+#    has a SOURCES_PAT secret — see .github/workflows/backend.yml. Without it the
+#    base image is built (client-side crimson-sources still resolves E1–E3).
 #
-# No CI workflow yet, deliberately: there is no source in this repo to build.
+# The backend application source now lives in this repo (Crimson Haven's code,
+# github.com/crimsonhaven-to) and the image is built by .github/workflows/backend.yml
+# to ghcr.io/zer0space-net/zer0space-crimson-backend.
 
 services:
   postgres:
@@ -72,7 +75,7 @@ services:
       start_period: 30s
 
   api:
-    image: ghcr.io/sige0/crimson-backend:latest
+    image: ghcr.io/zer0space-net/zer0space-crimson-backend:latest
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-crimson}:${POSTGRES_PASSWORD}@postgres:5432/crimson
       - TMDB_API_KEY=${TMDB_API_KEY}
@@ -121,7 +124,7 @@ services:
           memory: 256M
 
   api-sync:
-    image: ghcr.io/sige0/crimson-backend:latest
+    image: ghcr.io/zer0space-net/zer0space-crimson-backend:latest
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-crimson}:${POSTGRES_PASSWORD}@postgres:5432/crimson
       - TMDB_API_KEY=${TMDB_API_KEY}

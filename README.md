@@ -1,14 +1,30 @@
 # zer0space-crimson-backend
 
-Crimson Haven backend — API, database and sync worker.
+Crimson Haven backend — API, database and sync worker — plus the zer0space deploy
+stack, built into `ghcr.io/zer0space-net/zer0space-crimson-backend`.
 
-> **Credit where it is due.** Crimson Haven is developed at
-> **[crimsonhaven-to](https://github.com/crimsonhaven-to)** — the backend
-> application source and the container images originate there, not here. This repo
-> holds the zer0space deploy stack for running it on the homelab Swarm.
+> ## Credit — Crimson Haven
+>
+> **The backend application here is not zer0space's code.** It is developed at
+> **[github.com/crimsonhaven-to/crimson-backend](https://github.com/crimsonhaven-to/crimson-backend)**
+> — the API, the metadata/accounts/grants engines, all of it. This repo re-hosts
+> that source (see [LICENSE](LICENSE)) under the zer0space org so the image builds
+> and deploys on the homelab, and adds the gated deploy stack. Everything the site
+> actually does is Crimson Haven's work. Docs: <https://crimsonhaven.org/>
 
-> **Project paused.** The deploy stack is kept here so it can be picked back up
-> without reconstructing it. Application source is not in this repo yet.
+> **The backend source now lives in this repo.** `api.py`, `web/`, `core/` and the
+> `*_engine/` packages are the upstream application; `docker-compose.yml`,
+> `Dockerfile` and `.github/workflows/backend.yml` are the zer0space build + deploy.
+
+## Private source overlay
+
+The backend deliberately ships **no** third-party stream resolvers/scrapers. The
+`Dockerfile` can inject them at build time from a private repo
+([`zer0space-crimson-secret-backend-sources`](https://github.com/zer0space-net/zer0space-crimson-secret-backend-sources))
+via two BuildKit secrets — turned on by adding an Actions secret `SOURCES_PAT` (a
+PAT with read access to that repo). Without it the base image is built and nothing
+regresses: the client-side `crimson-sources` engine still resolves E1–E3 in the
+browser. `core/private_sources.py` auto-discovers the injected modules at runtime.
 
 ## Stack
 
