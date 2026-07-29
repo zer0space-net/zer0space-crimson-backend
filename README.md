@@ -123,7 +123,19 @@ The `PROXY_SECRET` and `PROXY_URLS` variables above are the backend's half of th
 signing arrangement with `crimson-proxy`: the backend mints short signed links and
 the segment bytes never pass through it.
 
+## Playback: the proxy
+
+Browsing needs only this backend + a valid `TMDB_API_KEY` (the **v4 Read Access
+Token** — the backend sends `Authorization: Bearer`). To actually *play* gated
+sources, set **`PROXY_SECRET`** and **`CRIMSON_PROXY_BASE`** (the deployed
+[`zer0space-crimson-proxy`](https://github.com/zer0space-net/zer0space-crimson-proxy)
+Worker URL). The backend then signs proxy links so segment bytes go
+CDN → proxy → viewer, never through here. Without them, `/sign` returns 503 and
+gated streams stay a grey player.
+
 ## Related in this org
 
-- [`zer0space-crimson-client`](https://github.com/zer0space-net/zer0space-crimson-client) — frontend deploy stack
-- [`zer0space-crimson-sources`](https://github.com/zer0space-net/zer0space-crimson-sources) — sources component
+- [`zer0space-crimson-client`](https://github.com/zer0space-net/zer0space-crimson-client) — the frontend (zer0space ✕ Crimson SPA)
+- [`zer0space-crimson-sources`](https://github.com/zer0space-net/zer0space-crimson-sources) — client-side scrape/resolve engine
+- [`zer0space-crimson-proxy`](https://github.com/zer0space-net/zer0space-crimson-proxy) — signed HLS relay (Cloudflare Worker)
+- `zer0space-crimson-secret-backend-sources` — **private** server-side resolvers, injected via the Dockerfile overlay
