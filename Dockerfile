@@ -8,11 +8,16 @@
 # never land in any image layer. See the self-hosting docs.
 # ---------------------------------------------------------------------------
 FROM python:3.14-slim AS private-sources
+# Changes every commit (see backend.yml build-args) so the overlay clone below is
+# never served from a stale cache — BuildKit excludes secrets from the cache key,
+# so without this a build with SOURCES_PAT would reuse an earlier no-secret layer.
+ARG SOURCES_CACHEBUST=dev
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /injected
 RUN mkdir -p resolvers scrapers manga
 RUN --mount=type=secret,id=sources_pat --mount=type=secret,id=sources_repo \
+    echo "overlay build: ${SOURCES_CACHEBUST}" && \
     if [ -s /run/secrets/sources_pat ] && [ -s /run/secrets/sources_repo ]; then \
         git clone --depth 1 --branch main \
           "https://x-access-token:$(cat /run/secrets/sources_pat)@github.com/$(cat /run/secrets/sources_repo).git" /tmp/src && \
