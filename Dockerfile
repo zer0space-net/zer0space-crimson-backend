@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# Build marker: private-source overlay wired (SOURCES_PAT). Rebuild 2026-07-29.
 
 # ---------------------------------------------------------------------------
 # Optional build-time source overlay. An operator build may inject extra source
