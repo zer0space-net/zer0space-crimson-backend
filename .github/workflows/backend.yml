@@ -18,6 +18,7 @@ on:
       - 'requirements*.txt'
       - 'Dockerfile'
       - '.dockerignore'
+      - 'docker-compose.yml'
       - '.github/workflows/backend.yml'
   workflow_dispatch:
 

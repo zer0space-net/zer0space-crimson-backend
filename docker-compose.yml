@@ -100,6 +100,14 @@ services:
       # More headroom than the 30s default: on a busy co-located node the initial
       # metadata sync + a cold postgres can make the first pool fill slow.
       - DB_CONNECT_TIMEOUT=${DB_CONNECT_TIMEOUT:-60}
+      # Headless-browser Turnstile solver (see the `flaresolverr` service below).
+      # serienstream.to / s.to now gate every German hoster /r?t= link behind a
+      # Cloudflare-Turnstile "redirect gate" that plain HTTP can't pass; the sto
+      # scraper routes those gated links here, where a real Chromium on the
+      # homelab's residential IP auto-passes the managed challenge and resolves the
+      # German VOE/Vidmoly embed. Unset it to disable (those hosters are then just
+      # dropped — exact prior behaviour; anime German via aniworld is unaffected).
+      - FLARESOLVERR_URL=${FLARESOLVERR_URL:-http://flaresolverr:8191}
     networks:
       crimson_internal: {}
       crimson_net:
@@ -154,8 +162,34 @@ services:
           cpus: '0.10'
           memory: 256M
 
+  # Headless-browser Cloudflare-challenge solver. The sto scraper POSTs
+  # Turnstile-gated serienstream.to /r?t= links to http://flaresolverr:8191/v1;
+  # FlareSolverr loads them in a real (undetected) Chromium and, on the homelab's
+  # residential IP, the managed Turnstile auto-passes, minting the German
+  # VOE/Vidmoly redirect. Internal-only — never exposed publicly. Chromium is
+  # memory-hungry, hence the 1 GiB limit; co-located with the api (no overlay hop).
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    environment:
+      - LOG_LEVEL=${FLARESOLVERR_LOG_LEVEL:-info}
+      - TZ=${TZ:-Europe/Zurich}
+    networks:
+      - crimson_internal
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.hostname == ${CRIMSON_NODE:-zs-node-01}
+      resources:
+        limits:
+          cpus: '1.00'
+          memory: 1024M
+        reservations:
+          cpus: '0.10'
+          memory: 256M
+
 networks:
-  # Internal: postgres ↔ api ↔ api-sync. Private to this stack.
+  # Internal: postgres ↔ api ↔ api-sync ↔ flaresolverr. Private to this stack.
   crimson_internal:
     driver: overlay
   # Shared gateway overlay: the dashboard reaches `api` here by its alias. Created
