@@ -173,6 +173,15 @@ services:
     environment:
       - LOG_LEVEL=${FLARESOLVERR_LOG_LEVEL:-info}
       - TZ=${TZ:-Europe/Zurich}
+    # Chromium needs a real /dev/shm. Docker's default is 64 MB, which makes Chrome
+    # crash/hang on JS-heavy pages (the Turnstile gate) — the api's FlareSolverr
+    # calls then time out with "0 bytes received". A 1 GiB tmpfs fixes it. Swarm
+    # honours the long-form tmpfs mount (shm_size is ignored in swarm mode).
+    volumes:
+      - type: tmpfs
+        target: /dev/shm
+        tmpfs:
+          size: 1073741824
     networks:
       - crimson_internal
     deploy:
@@ -182,8 +191,10 @@ services:
           - node.hostname == ${CRIMSON_NODE:-zs-node-01}
       resources:
         limits:
-          cpus: '1.00'
-          memory: 1024M
+          # Chromium + a 1 GiB /dev/shm need real headroom; at 1 GiB total it OOMs
+          # mid-solve and hangs. 2 GiB is the sane floor for a solver browser.
+          cpus: '1.50'
+          memory: 2048M
         reservations:
           cpus: '0.10'
           memory: 256M
