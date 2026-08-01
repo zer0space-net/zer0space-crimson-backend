@@ -85,10 +85,14 @@ async def resolve_streams(embed_urls: List[str], base_url: str = "", language: O
     resolved_streams = []
 
     for embed_url in embed_urls:
-        # Find matching resolver
+        # Find matching resolver. A resolver matches on its ``domain_keyword`` or,
+        # for hosters whose front host rotates (Doodstream: dood.li/playmogo/…), any
+        # of an optional ``domain_keywords`` tuple.
         matched_resolver = None
+        _low = embed_url.lower()
         for resolver in resolver_instances:
-            if resolver.domain_keyword in embed_url.lower():
+            keywords = (resolver.domain_keyword, *getattr(resolver, "domain_keywords", ()))
+            if any(k and k in _low for k in keywords):
                 matched_resolver = resolver
                 break
 
