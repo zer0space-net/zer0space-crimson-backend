@@ -105,7 +105,9 @@ services:
       # Cloudflare-Turnstile "redirect gate" that plain HTTP can't pass; the sto
       # scraper routes those gated links here, where a real Chromium on the
       # homelab's residential IP auto-passes the managed challenge and resolves the
-      # German VOE/Vidmoly embed. Unset it to disable (those hosters are then just
+      # German VOE/Vidmoly embed. The scraper serialises these solves and reuses one
+      # warm FlareSolverr session, so repeats are fast and reliable (the Turnstile
+      # clearance cookie persists). Unset it to disable (those hosters are then just
       # dropped — exact prior behaviour; anime German via aniworld is unaffected).
       - FLARESOLVERR_URL=${FLARESOLVERR_URL:-http://flaresolverr:8191}
     networks:
