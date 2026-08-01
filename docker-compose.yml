@@ -104,6 +104,12 @@ services:
       # (nearest mirror, e.g. eu). Set both in Portainer; never commit a value.
       - FEBBOX_UI_TOKEN=${FEBBOX_UI_TOKEN:-}
       - FEBBOX_REGION=${FEBBOX_REGION:-}
+      # KinoGer (kinoger.com) — GERMAN movies + series. Resolves server-side with no
+      # extension and no captcha (kinoger.pw/api/stream -> German HLS, delivered via
+      # the signed same-origin /kinoger_proxy). Signing reuses PROXY_SECRET; set
+      # KINOGER_PROXY_SECRET only to override it. This is the practical German movie
+      # source while cinema.bz is offline.
+      - KINOGER_PROXY_SECRET=${KINOGER_PROXY_SECRET:-}
       # More headroom than the 30s default: on a busy co-located node the initial
       # metadata sync + a cold postgres can make the first pool fill slow.
       - DB_CONNECT_TIMEOUT=${DB_CONNECT_TIMEOUT:-60}
