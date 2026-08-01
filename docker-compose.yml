@@ -97,6 +97,13 @@ services:
       - RUN_CACHE_WORKER=false
       - JELLYFIN_URL=${JELLYFIN_URL:-}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
+      # ShowBox / Febbox — a strong MOVIE + TV source (direct MP4 files, multiple
+      # qualities, and frequently a German audio track). It disables itself unless
+      # FEBBOX_UI_TOKEN is set: log in at febbox.com and copy the `ui` cookie value.
+      # Without it, movies fall back to PlayIMDb-only. FEBBOX_REGION is optional
+      # (nearest mirror, e.g. eu). Set both in Portainer; never commit a value.
+      - FEBBOX_UI_TOKEN=${FEBBOX_UI_TOKEN:-}
+      - FEBBOX_REGION=${FEBBOX_REGION:-}
       # More headroom than the 30s default: on a busy co-located node the initial
       # metadata sync + a cold postgres can make the first pool fill slow.
       - DB_CONNECT_TIMEOUT=${DB_CONNECT_TIMEOUT:-60}
