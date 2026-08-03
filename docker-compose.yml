@@ -224,3 +224,5 @@ networks:
     external: true
 
 # rebuild trigger: kinoger exact title+year match (Scary Movie fix)
+
+# rebuild trigger: kinoger dynamic Vidara host + curl_cffi (German movies)
