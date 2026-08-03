@@ -222,3 +222,5 @@ networks:
   # once by hand (see header), external to every stack.
   crimson_net:
     external: true
+
+# rebuild trigger: kinoger exact title+year match (Scary Movie fix)
