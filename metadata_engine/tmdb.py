@@ -32,6 +32,15 @@ from metadata_engine.store import (
 
 logger = logging.getLogger("crimson.tmdb")
 
+# How deep to page TMDB when filling a trending surface. One page is 20 rows, and
+# the anime-mapping / poster / genre filters drop a good share of them, so a single
+# page cannot satisfy the 50-row ceiling the /trending endpoints allow.
+_TRENDING_MAX_PAGES = 5
+
+# Target pool size to cache. Sits above the endpoints' max limit (50) so every
+# caller can be served out of one cached pool regardless of the limit it asks for.
+_TRENDING_POOL_SIZE = 60
+
 
 # Bump when the cached TMDB payload shape changes, so stale entries in the
 # volume-persisted api_cache are ignored after a deploy instead of served.
@@ -297,17 +306,20 @@ async def fetch_trending_anime(client: httpx.AsyncClient, limit: int = 12) -> Li
     """Fetch trending anime from TMDB"""
     cache_key = "tmdb:trending"
 
-    # L1: in-process cache (no DB round-trip on a hit).
+    # L1: in-process cache (no DB round-trip on a hit). The cached value is the
+    # full pool, sliced per-caller here — the key carries no limit, so caching a
+    # pre-sliced list would let whichever caller warmed it fix the length for
+    # everyone (the endpoint default is 10, the UI asks for far more).
     local = _local_get(cache_key)
     if local is not None:
-        return local
+        return local[:limit]
 
     # Check cache
     cached_data = await get_cached_response(cache_key)
     if cached_data:
         results = cached_data.get("results", [])
         _local_set(cache_key, results)
-        return results
+        return results[:limit]
 
     url = "https://api.themoviedb.org/3/discover/tv"
     params = {
@@ -319,35 +331,50 @@ async def fetch_trending_anime(client: httpx.AsyncClient, limit: int = 12) -> Li
         "sort_by": "popularity.desc",
         "vote_count.gte": 100  # Minimum votes for quality filter
     }
-    
-    data = await fetch_with_retry(client, url, params=params)
-    
-    if not data:
+
+    trending_list: List[Dict] = []
+    for page in range(1, _TRENDING_MAX_PAGES + 1):
+        params["page"] = page
+        data = await fetch_with_retry(client, url, params=params)
+        if not data:
+            # Page 1 failing means TMDB handed us nothing at all. Report empty and
+            # cache NOTHING, so the next request retries — caching the empty list
+            # here is what turns a brief TMDB outage into a blank home page for the
+            # whole 6h TTL, across every replica.
+            if page == 1:
+                return []
+            break
+
+        items = data.get("results", [])
+        if not items:
+            break
+        # One batched lookup for every candidate's anilist mapping instead of a
+        # query per result.
+        anilist_by_tmdb = get_first_anilist_ids([it["id"] for it in items if it.get("id")])
+
+        for item in items:
+            tmdb_id = item.get("id")
+            anilist_id = anilist_by_tmdb.get(tmdb_id) if tmdb_id else None
+            if anilist_id:
+                trending_list.append({
+                    "title": item.get("name") or item.get("original_name"),
+                    "tmdb_id": tmdb_id,
+                    "anilist_id": anilist_id,
+                    "poster": f"https://image.tmdb.org/t/p/w500{item.get('poster_path')}" if item.get('poster_path') else None,
+                    "year": item.get("first_air_date", "")[:4] if item.get("first_air_date") else None,
+                    "vote_average": item.get("vote_average")
+                })
+
+        if len(trending_list) >= _TRENDING_POOL_SIZE:
+            break
+
+    if not trending_list:
         return []
-
-    items = data.get("results", [])[:limit]
-    # One batched lookup for every candidate's anilist mapping instead of a query
-    # per result.
-    anilist_by_tmdb = get_first_anilist_ids([it["id"] for it in items if it.get("id")])
-
-    trending_list = []
-    for item in items:
-        tmdb_id = item.get("id")
-        anilist_id = anilist_by_tmdb.get(tmdb_id) if tmdb_id else None
-        if anilist_id:
-            trending_list.append({
-                "title": item.get("name") or item.get("original_name"),
-                "tmdb_id": tmdb_id,
-                "anilist_id": anilist_id,
-                "poster": f"https://image.tmdb.org/t/p/w500{item.get('poster_path')}" if item.get('poster_path') else None,
-                "year": item.get("first_air_date", "")[:4] if item.get("first_air_date") else None,
-                "vote_average": item.get("vote_average")
-            })
 
     # Cache trending results (DB for cross-replica reuse + L1 for this process).
     await set_cached_response(cache_key, {"results": trending_list}, ttl_seconds=Config.TRENDING_CACHE_TTL_SECONDS)
     _local_set(cache_key, trending_list)
-    return trending_list
+    return trending_list[:limit]
 
 
 async def fetch_tmdb_show_search_results(client: httpx.AsyncClient, query: str, limit: int = 10) -> List[Dict]:
@@ -392,15 +419,16 @@ async def fetch_trending_shows(client: httpx.AsyncClient, limit: int = 10) -> Li
     """Fetch trending non-anime TV shows from TMDB (popular, excluding animation)."""
     cache_key = "tmdb:trending_shows"
 
+    # Cached value is the full pool; slice per caller (see fetch_trending_anime).
     local = _local_get(cache_key)
     if local is not None:
-        return local
+        return local[:limit]
 
     cached_data = await get_cached_response(cache_key)
     if cached_data:
         results = cached_data.get("results", [])
         _local_set(cache_key, results)
-        return results
+        return results[:limit]
 
     url = "https://api.themoviedb.org/3/discover/tv"
     params = {
@@ -411,30 +439,47 @@ async def fetch_trending_shows(client: httpx.AsyncClient, limit: int = 10) -> Li
         "sort_by": "popularity.desc",
         "vote_count.gte": 200,           # quality floor
     }
-    data = await fetch_with_retry(client, url, params=params)
-    if not data:
-        return []
-
-    items = data.get("results", [])
-    anilist_by_tmdb = get_first_anilist_ids([it["id"] for it in items if it.get("id")])
-    genre_map = await fetch_tmdb_genre_map(client, "tv")
 
     trending_list: List[Dict] = []
-    for item in items:
-        tmdb_id = item.get("id")
-        if not tmdb_id or anilist_by_tmdb.get(tmdb_id) or _looks_like_anime(item):
-            continue
-        if not item.get("poster_path"):
-            continue
-        # Popular shows make the best recommendation candidates — cache them.
-        _persist_discovered_show(item, genre_map)
-        trending_list.append(_show_item(item))
-        if len(trending_list) >= limit:
+    genre_map = None
+    for page in range(1, _TRENDING_MAX_PAGES + 1):
+        params["page"] = page
+        data = await fetch_with_retry(client, url, params=params)
+        if not data:
+            # Page 1 failing means TMDB handed us nothing at all. Report empty and
+            # cache NOTHING, so the next request retries — caching the empty list
+            # here is what turns a brief TMDB outage into a blank home page for the
+            # whole 6h TTL, across every replica.
+            if page == 1:
+                return []
             break
+
+        items = data.get("results", [])
+        if not items:
+            break
+        if genre_map is None:
+            genre_map = await fetch_tmdb_genre_map(client, "tv")
+        anilist_by_tmdb = get_first_anilist_ids([it["id"] for it in items if it.get("id")])
+
+        for item in items:
+            tmdb_id = item.get("id")
+            if not tmdb_id or anilist_by_tmdb.get(tmdb_id) or _looks_like_anime(item):
+                continue
+            if not item.get("poster_path"):
+                continue
+            # Popular shows make the best recommendation candidates — cache them.
+            _persist_discovered_show(item, genre_map)
+            trending_list.append(_show_item(item))
+
+        if len(trending_list) >= _TRENDING_POOL_SIZE:
+            break
+
+    if not trending_list:
+        return []
 
     await set_cached_response(cache_key, {"results": trending_list}, ttl_seconds=Config.TRENDING_CACHE_TTL_SECONDS)
     _local_set(cache_key, trending_list)
-    return trending_list
+    return trending_list[:limit]
 
 
 async def fetch_tmdb_movie_search_results(client: httpx.AsyncClient, query: str, limit: int = 10) -> List[Dict]:
@@ -470,15 +515,16 @@ async def fetch_trending_movies(client: httpx.AsyncClient, limit: int = 10) -> L
     """Fetch trending general movies from TMDB (popular, excluding animation)."""
     cache_key = "tmdb:trending_movies"
 
+    # Cached value is the full pool; slice per caller (see fetch_trending_anime).
     local = _local_get(cache_key)
     if local is not None:
-        return local
+        return local[:limit]
 
     cached_data = await get_cached_response(cache_key)
     if cached_data:
         results = cached_data.get("results", [])
         _local_set(cache_key, results)
-        return results
+        return results[:limit]
 
     url = "https://api.themoviedb.org/3/discover/movie"
     params = {
@@ -489,25 +535,44 @@ async def fetch_trending_movies(client: httpx.AsyncClient, limit: int = 10) -> L
         "sort_by": "popularity.desc",
         "vote_count.gte": 300,           # quality floor
     }
-    data = await fetch_with_retry(client, url, params=params)
-    if not data:
-        return []
 
-    genre_map = await fetch_tmdb_genre_map(client, "movie")
     trending_list: List[Dict] = []
-    for item in data.get("results", []):
-        if not item.get("id") or _looks_like_anime_movie(item):
-            continue
-        if not item.get("poster_path"):
-            continue
-        _persist_discovered_movie(item, genre_map)
-        trending_list.append(_movie_item(item))
-        if len(trending_list) >= limit:
+    genre_map = None
+    for page in range(1, _TRENDING_MAX_PAGES + 1):
+        params["page"] = page
+        data = await fetch_with_retry(client, url, params=params)
+        if not data:
+            # Page 1 failing means TMDB handed us nothing at all. Report empty and
+            # cache NOTHING, so the next request retries — caching the empty list
+            # here is what turns a brief TMDB outage into a blank home page for the
+            # whole 6h TTL, across every replica.
+            if page == 1:
+                return []
             break
+
+        items = data.get("results", [])
+        if not items:
+            break
+        if genre_map is None:
+            genre_map = await fetch_tmdb_genre_map(client, "movie")
+
+        for item in items:
+            if not item.get("id") or _looks_like_anime_movie(item):
+                continue
+            if not item.get("poster_path"):
+                continue
+            _persist_discovered_movie(item, genre_map)
+            trending_list.append(_movie_item(item))
+
+        if len(trending_list) >= _TRENDING_POOL_SIZE:
+            break
+
+    if not trending_list:
+        return []
 
     await set_cached_response(cache_key, {"results": trending_list}, ttl_seconds=Config.TRENDING_CACHE_TTL_SECONDS)
     _local_set(cache_key, trending_list)
-    return trending_list
+    return trending_list[:limit]
 
 
 # --- SCRAPER HELPER FUNCTIONS ---
