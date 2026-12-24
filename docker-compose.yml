@@ -86,7 +86,7 @@ services:
       - CRIMSON_PROXY_BASE=${CRIMSON_PROXY_BASE:-}
       # Same-origin via the dashboard proxy, so CORS is not exercised; kept for a
       # direct-access dev deploy only.
-      - CORS_ORIGINS=${CORS_ORIGINS:-https://zer0space.com}
+      - ALLOWED_ORIGINS=${CORS_ORIGINS:-https://zer0space.com}
       # OFF: the zer0space dashboard /crimson gate is the authentication. The API
       # is only reachable through that authenticated proxy (see header).
       - REQUIRE_LOGIN=${REQUIRE_LOGIN:-false}

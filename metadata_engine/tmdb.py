@@ -483,9 +483,12 @@ async def fetch_trending_shows(client: httpx.AsyncClient, limit: int = 10) -> Li
 
 
 async def fetch_tmdb_movie_search_results(client: httpx.AsyncClient, query: str, limit: int = 10) -> List[Dict]:
-    """Search TMDB for general movies, excluding Japanese animation (anime films
-    stay on the anime surface). Posterless rows are dropped for a clean grid."""
-    cache_key = f"tmdb:search_movies:{query.lower()}"
+    """Search TMDB for movies, anime films included. The anime surface has seasons
+    only, so the movie pages are the one place a film can be opened; filtering
+    them out here made anime films impossible to find. Posterless rows are dropped
+    for a clean grid."""
+    # v2: entries cached before anime films were included must not be served.
+    cache_key = f"tmdb:search_movies:v2:{query.lower()}"
     cached_data = await get_cached_response(cache_key)
     if cached_data:
         return cached_data.get("results", [])
@@ -498,11 +501,11 @@ async def fetch_tmdb_movie_search_results(client: httpx.AsyncClient, query: str,
     genre_map = await fetch_tmdb_genre_map(client, "movie")
     results: List[Dict] = []
     for item in data.get("results", []):
-        if not item.get("id") or _looks_like_anime_movie(item):
+        if not item.get("id") or not item.get("poster_path"):
             continue
-        if not item.get("poster_path"):
-            continue
-        _persist_discovered_movie(item, genre_map)
+        # The stored catalogue stays general movies only.
+        if not _looks_like_anime_movie(item):
+            _persist_discovered_movie(item, genre_map)
         results.append(_movie_item(item))
         if len(results) >= limit:
             break
